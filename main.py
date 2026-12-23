@@ -23,7 +23,8 @@ logging.getLogger("httpx").setLevel(logging.WARNING)  # иначе токен п
 log = logging.getLogger("bot")
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
-CHAT_ID = int(os.environ["CHAT_ID"])
+# один или несколько ID через запятую
+CHAT_IDS = [int(x) for x in os.environ["CHAT_ID"].split(",") if x.strip()]
 DATABASE_URL = os.getenv("DATABASE_URL")
 PRODUCT_URL = os.getenv("PRODUCT_URL") or (
     "https://ozon.by/product/oprava-dlya-ochkov-zhenskaya-guess-by-marciano-"
@@ -79,6 +80,19 @@ def describe(p: Product) -> str:
     return "\n".join(lines)
 
 
+async def notify(bot, text: str):
+    """Шлёт всем получателям; ошибка у одного не мешает остальным."""
+    sent = 0
+    for chat_id in CHAT_IDS:
+        try:
+            await bot.send_message(chat_id, text)
+            sent += 1
+        except Exception:
+            log.exception("Не удалось отправить в чат %s", chat_id)
+    if not sent:
+        raise RuntimeError("Сообщение не доставлено ни в один чат")
+
+
 async def check(bot) -> Product:
     """Запрашивает товар, шлёт уведомление об изменениях и пишет историю."""
     async with lock:
@@ -104,7 +118,7 @@ async def check(bot) -> Product:
                     f"({diff / old * 100:+.2f}%)")
         if messages:
             # сначала отправка, потом запись: при сбое Telegram уведомим в следующий раз
-            await bot.send_message(CHAT_ID, "\n\n".join(messages + [PRODUCT_URL]))
+            await notify(bot, "\n\n".join(messages + [PRODUCT_URL]))
         await asyncio.to_thread(save, product)
         return product
 
@@ -114,14 +128,14 @@ async def scheduled_check(context: ContextTypes.DEFAULT_TYPE):
     try:
         await check(context.bot)
         if failures >= 5:
-            await context.bot.send_message(CHAT_ID, "✅ Проверки снова работают.")
+            await notify(context.bot, "✅ Проверки снова работают.")
         failures = 0
     except Exception:
         log.exception("Ошибка плановой проверки")
         failures += 1
         if failures == 5:
-            await context.bot.send_message(
-                CHAT_ID, "⚠️ 5 проверок подряд не удались. Посмотрите логи Render: "
+            await notify(
+                context.bot, "⚠️ 5 проверок подряд не удались. Посмотрите логи Render: "
                          "возможно, Ozon блокирует сервер (нужен PROXY_URL).")
 
 
@@ -149,7 +163,7 @@ def build_chart() -> io.BytesIO | None:
 # ---------- Telegram ----------
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
-    if chat_id != CHAT_ID:
+    if chat_id not in CHAT_IDS:
         await update.message.reply_text(f"Доступ закрыт. Ваш chat_id: {chat_id}")
         return
     await update.message.reply_text("Слежу за товаром. Выберите действие:", reply_markup=KEYBOARD)
@@ -188,7 +202,7 @@ def main():
     init_db()
 
     app = Application.builder().token(BOT_TOKEN).concurrent_updates(True).build()
-    mine = filters.Chat(CHAT_ID)
+    mine = filters.Chat(CHAT_IDS)
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("check", on_check, filters=mine))
     app.add_handler(CommandHandler("chart", on_chart, filters=mine))
