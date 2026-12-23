@@ -1,0 +1,8 @@
+python-telegram-bot[job-queue]==22.5
+curl_cffi==0.13.0
+playwright==1.55.0
+psycopg[binary]==3.2.10
+matplotlib==3.10.6
+Flask==3.1.2
+waitress==3.0.2
+tzdata
