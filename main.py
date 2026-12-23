@@ -170,12 +170,23 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def on_check(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    wait = await update.message.reply_text("⏳ Проверяю, это может занять до минуты…")
+    head = ""
+    rows = await asyncio.to_thread(
+        query, "SELECT ts, available, price, quantity FROM history "
+               "WHERE url = ? ORDER BY ts DESC LIMIT 1", (PRODUCT_URL,))
+    if rows:
+        ts, available, price, quantity = rows[0]
+        when = datetime.fromisoformat(ts).astimezone(TZ).strftime("%d.%m %H:%M")
+        last = Product(bool(available), price, quantity)
+        head = f"Данные на {when}:\n{describe(last)}\n\n"
+
+    wait = await update.message.reply_text(head + "⏳ Обновляю…")
     try:
-        await wait.edit_text(describe(await check(context.bot)))
+        fresh = await check(context.bot)
+        await wait.edit_text("Свежие данные:\n" + describe(fresh))
     except Exception:
         log.exception("Ошибка проверки по кнопке")
-        await wait.edit_text("⚠️ Не удалось получить данные с Ozon. Попробуйте позже.")
+        await wait.edit_text(head + "⚠️ Не удалось обновить данные.")
 
 
 async def on_chart(update: Update, context: ContextTypes.DEFAULT_TYPE):
